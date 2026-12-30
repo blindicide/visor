@@ -2,7 +2,7 @@
 AppId=blindicide.visor
 AppName=Visor
 AppVersion=0.1
-AppPublisher=Visor
+AppPublisher=Ruslan Yakunin
 AppPublisherURL=https://github.com/blindicide/visor
 DefaultDirName={localappdata}\Programs\Visor
 PrivilegesRequired=lowest
