@@ -74,7 +74,7 @@ private:
     QProgressBar* progress;
     void scan();
     void refresh();
-    void describe();
+    void describe(bool keepScroll = false);
     void updateRow(int index);
     void updateProgressUi();
     QString batchSummary() const;

@@ -436,7 +436,7 @@ Window::Window() {
     auto* timer = new QTimer(this);
     connect(timer,&QTimer::timeout,this,[this]{
         updateProgressUi();
-        if (current>=0) describe();
+        if (current>=0) describe(true);
     });
     timer->start(150);
     engine->setCurrentIndex(1);
@@ -494,7 +494,7 @@ QString Window::batchSummary() const {
     return parts.join("  ·  ");
 }
 
-void Window::describe() {
+void Window::describe(bool keepScroll) {
     int i = list->currentRow();
     more->setText(more->isChecked()?"Summary":"Extended");
     QString text;
@@ -552,7 +552,11 @@ void Window::describe() {
                 .arg(m.has_eta ? clockTime(m.eta_seconds) : "—");
         }
     }
-    info->setPlainText(text);
+    if (text != info->toPlainText()) {
+        const int scroll = info->verticalScrollBar()->value();
+        info->setPlainText(text);
+        if (keepScroll) info->verticalScrollBar()->setValue(scroll);
+    }
 }
 
 void Window::refresh() {

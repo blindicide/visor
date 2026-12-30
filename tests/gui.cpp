@@ -157,6 +157,23 @@ int main(int argc, char** argv) {
         if (!observedConverting || !observedLongElided) return 13;
         const QString batch = labelText(window, "batchCount");
         if (!batch.contains("File 2 of 3") || !batch.contains("1 saved") || !batch.contains("1 skipped")) return 14;
+        // Live analytics refreshes must not jump the Extended text back to the top.
+        QPushButton* extended = nullptr;
+        for (auto* b : window.findChildren<QPushButton*>()) if (b->isCheckable()) extended = b;
+        if (!extended) return 21;
+        if (!extended->isChecked()) extended->click();
+        QCoreApplication::processEvents();
+        auto* scroll = info->verticalScrollBar();
+        scroll->setValue(scroll->maximum());
+        const int pinned = scroll->value();
+        if (pinned <= 0) return 22;
+        QElapsedTimer scrollTimer;
+        scrollTimer.start();
+        while (scrollTimer.elapsed() < 400) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(5);
+        }
+        if (scroll->value() != pinned) return 23;
         cancel->click();
         if (!waitFor([&]{ return button->isEnabled()
             && labelText(window, "footerTitle").contains("cancelled", Qt::CaseInsensitive); }, 30000)) return 15;
