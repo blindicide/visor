@@ -53,11 +53,11 @@ struct Mux {
         encoder->color_primaries = v->codecpar->color_primaries;
         encoder->color_trc = v->codecpar->color_trc;
         encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER | AV_CODEC_FLAG_FRAME_DURATION;
-        check(av_opt_set(encoder->priv_data, "preset", "veryfast", 0), "preset");
-        check(av_opt_set(encoder->priv_data, "crf", "18", 0), "crf");
+        check(av_opt_set(encoder->priv_data, "preset", opt.speed.c_str(), 0), "preset");
+        check(av_opt_set_int(encoder->priv_data, "crf", opt.crf, 0), "crf");
         check(avcodec_open2(encoder, codec, nullptr), "encoder");
         check(avcodec_parameters_from_context(video->codecpar, encoder), "video parameters");
-        if (a) {
+        if (a && opt.copy_audio) {
             audio = avformat_new_stream(out, nullptr);
             if (!audio) throw std::bad_alloc();
             check(avcodec_parameters_copy(audio->codecpar, a->codecpar), "audio parameters");
@@ -172,6 +172,7 @@ Report run(const Options& opt) {
             dst->pts = pts;
             dst->duration = src->duration > 0 ? src->duration : av_rescale_q(1, av_inv_q(fps), v->time_base);
             r.media_seconds = (pts - first + dst->duration) * av_q2d(v->time_base);
+            if (opt.progress && !opt.progress(r.media_seconds)) throw std::runtime_error("Cancelled");
             if (mux.out) mux.encode(dst.get(), encoded.get());
         }
     };

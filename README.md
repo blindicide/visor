@@ -4,16 +4,25 @@ Visor is a CPU-first offline video upscaler and downscaler targeting Windows and
 
 **First milestone: upscale 1280×720 movies to 1920×1080 at their original 23.976 or 24 fps.** Preserve film grain, avoid halos and keep fine detail stable in motion. Frame generation is off by default. A 60 fps output is desirable, not required.
 
-**Status:** Working CPU CLI with an experimental Visor filter and FFmpeg baselines. Tested on Linux; Windows is unverified. Frame generation, GPU acceleration and playback are planned.
+## Desktop converter
+
+Launch `visor-gui` or choose Visor from the applications menu. Drop one or more local videos into the queue or use **Add videos** (Ctrl+O). Select a video to see its summary; **Extended** shows stream-level codec, audio, color, bitrate and timing metadata where available.
+
+1. Choose **Visor** for adaptive upscaling or **FFmpeg** for standard scaling, including downscaling.
+2. Set the batch resolution, H.264 quality (lower CRF means higher quality), encoding speed and optional duration limit. Enable audio copying for one compatible track.
+3. Pick a destination or leave it blank to save beside each original. **Convert** runs eligible files in order. Existing names receive a numeric suffix. Cancel discards the in-progress file and keeps completed outputs. Select a completed or failed item for its result.
+
+![Visor desktop converter](docs/converter.png)
 
 ## Build and run
 
-Use a C++20 compiler, CMake 3.20+ and FFmpeg 8 development libraries with libx264 enabled. Tests require Python 3, ffmpeg and ffprobe. On Ubuntu with FFmpeg 8 install `build-essential cmake python3 ffmpeg libavformat-dev libavcodec-dev libavutil-dev libswscale-dev`.
+Use a C++20 compiler, CMake 3.20+, Qt 6.2+ Widgets and Concurrent, and FFmpeg 6.1+ development libraries with libx264 enabled. Tests require Python 3, ffmpeg and ffprobe. On Ubuntu 24.04 install `build-essential cmake qt6-base-dev python3 ffmpeg libavformat-dev libavcodec-dev libavutil-dev libswscale-dev`. For CLI-only builds configure with `-DVISOR_GUI=OFF`.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release -j
 ctest --test-dir build -C Release --output-on-failure
+./build/visor-gui
 ./build/visor benchmark input.mp4 --seconds 60
 ./build/visor convert input.mp4 preview.mp4 --seconds 60 --filter visor
 ./build/visor convert input.mp4 smaller.mp4 --size 854x480
@@ -26,6 +35,14 @@ Both commands accept `--size WIDTHxHEIGHT` (default 1920x1080, even dimensions f
 Use progressive 8-bit yuv420p files with timestamps, fixed geometry and MP4-compatible audio. Visor adjusts sample aspect ratio to preserve the source display shape. Extra tracks, subtitles, rotation and chapters are not carried over.
 
 `fps` measures total throughput, including file I/O. `realtime` is video duration divided by wall time (above 1 means faster than playback). `scale_*` times only the CPU scaling call. These metrics measure processing speed, not playback smoothness or image quality.
+
+## Installers and releases
+
+[GitHub Actions](https://github.com/blindicide/visor/actions/workflows/release.yml) builds and tests both applications on pushes to `main`, pull requests and manual runs. Download the artifacts there for pre-release testing. The `.deb` targets Ubuntu 24.04 amd64 with matching FFmpeg and Qt runtime libraries. Install with `sudo apt install ./visor_0.1_amd64.deb`. The Windows x64 installer includes Qt and FFmpeg, a Start menu entry and an uninstaller.
+
+For local Linux packaging install `dpkg-dev`, then run `cpack --config build/CPackConfig.cmake -G DEB -B dist` on a system with distro-provided dependencies. On Windows follow the UCRT64 build in `.github/workflows/release.yml`, run `cmake --install build --prefix stage`, `python packaging/windows.py` in UCRT64, then compile `packaging/setup.iss` with Inno Setup 6.
+
+To publish **v0.1**, push the `v0.1` tag on a verified commit. When both builds pass, the release job attaches the `.deb`, `.exe` and `SHA256SUMS` to GitHub Releases. Ordinary branch pushes only produce workflow artifacts.
 
 ## Test machines
 

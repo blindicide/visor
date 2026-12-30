@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Visor
+Comment=Upscale and convert video files
+Exec=visor-gui %F
+Icon=visor
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;

@@ -1,0 +1,98 @@
+name: Build and package Visor
+on:
+  push:
+    branches: [main]
+    tags: ['v0.1']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qt6-base-dev ffmpeg libavformat-dev libavcodec-dev libavutil-dev libswscale-dev dpkg-dev ninja-build
+      - name: Build and test
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j 3
+          ctest --test-dir build --output-on-failure
+      - name: Package and verify Debian package
+        run: |
+          cpack --config build/CPackConfig.cmake -G DEB -B dist
+          dpkg-deb --info dist/*.deb
+          sudo apt-get install -y ./dist/*.deb
+          /usr/bin/visor --help
+          test -x /usr/bin/visor-gui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-amd64
+          path: dist/*.deb
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-ffmpeg
+      - name: Build, test and collect runtime
+        shell: msys2 {0}
+        run: |
+          set -e
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j 3
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix stage
+          python packaging/windows.py
+      - name: Build and smoke-test installer outside MSYS2
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup -y --no-progress }
+          & $compiler packaging\setup.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $app = "$env:RUNNER_TEMP\Visor"
+          $install = Start-Process (Get-Item dist\*.exe).FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/DIR=`"$app`"" -Wait -PassThru
+          if ($install.ExitCode) { exit $install.ExitCode }
+          & "$app\visor.exe" --help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $gui = Start-Process "$app\visor-gui.exe" -PassThru
+          if (!$gui.WaitForInputIdle(15000) -or $gui.HasExited) { throw 'GUI startup failed' }
+          $gui.Kill()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/*.exe
+          if-no-files-found: error
+
+  release:
+    needs: [linux, windows]
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.1'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish installers and checksums
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum *.deb *.exe > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" *.deb *.exe SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag --title "Visor $GITHUB_REF_NAME" --generate-notes
