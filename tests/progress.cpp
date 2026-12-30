@@ -15,7 +15,7 @@ int main() {
     fs::create_directories(dir);
     fs::path input = dir / "clip.mp4";
     std::string gen = "ffmpeg -v error -y -f lavfi -i testsrc2=size=320x180:rate=24 -t 2.0 "
-                      "-c:v libx264 -preset ultrafast '" + input.string() + "'";
+                      "-c:v libx264 -preset ultrafast \"" + input.string() + "\"";
     if (std::system(gen.c_str()) != 0) return 2;
     struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
 
