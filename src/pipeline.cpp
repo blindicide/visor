@@ -1,6 +1,7 @@
 #include "pipeline.hpp"
 #include "adaptive.hpp"
 #include <chrono>
+#include <cstdio>
 #include <memory>
 #include <stdexcept>
 extern "C" {
@@ -27,14 +28,18 @@ struct Mux {
     AVFormatContext* out = nullptr;
     AVStream *video = nullptr, *audio = nullptr;
     AVCodecContext* encoder = nullptr;
+    std::string output_path;
+    bool keep = false;
     ~Mux() {
         avcodec_free_context(&encoder);
         if (out) {
             avio_closep(&out->pb);
             avformat_free_context(out);
         }
+        if (!keep && !output_path.empty()) std::remove(output_path.c_str());
     }
     void open(const Options& opt, AVStream* v, AVStream* a, AVRational fps, AVRational sar) {
+        output_path = opt.output;
         const auto& path = opt.output;
         const auto* codec = avcodec_find_encoder_by_name("libx264");
         if (!codec) throw std::runtime_error("FFmpeg needs libx264 support");
@@ -148,6 +153,18 @@ Report run(const Options& opt) {
     const int64_t origin = v->start_time == AV_NOPTS_VALUE ? 0 : v->start_time;
     const int64_t limit = origin + av_rescale_q(opt.seconds, {1,1}, v->time_base);
     int64_t first = AV_NOPTS_VALUE;
+    double scale_ms_total = 0;
+    auto progress = [&](bool finalizing = false) {
+        if (!opt.progress) return true;
+        Progress state;
+        state.frames = static_cast<int64_t>(r.scale_ms.size());
+        state.media_seconds = r.media_seconds;
+        state.wall_seconds = std::chrono::duration<double>(Clock::now() - start).count();
+        state.scale_ms_total = scale_ms_total;
+        state.filter = r.filter;
+        state.finalizing = finalizing;
+        return opt.progress(state);
+    };
     bool video_done = false, audio_done = !mux.audio;
     auto decode = [&](AVPacket* input) {
         check(avcodec_send_packet(dec.get(), input), "decode");
@@ -168,11 +185,13 @@ Report run(const Options& opt) {
             if (adaptive) adaptive->scale(src->data[0], src->linesize[0], dst->data[0], dst->linesize[0]);
             auto elapsed = Clock::now() - before;
             if (rows != height) throw std::runtime_error("Incomplete scaled frame");
-            r.scale_ms.push_back(std::chrono::duration<double, std::milli>(elapsed).count());
+            const double scale_ms = std::chrono::duration<double, std::milli>(elapsed).count();
+            r.scale_ms.push_back(scale_ms);
+            scale_ms_total += scale_ms;
             dst->pts = pts;
             dst->duration = src->duration > 0 ? src->duration : av_rescale_q(1, av_inv_q(fps), v->time_base);
             r.media_seconds = (pts - first + dst->duration) * av_q2d(v->time_base);
-            if (opt.progress && !opt.progress(r.media_seconds)) throw std::runtime_error("Cancelled");
+            if (!progress()) throw std::runtime_error("Cancelled");
             if (mux.out) mux.encode(dst.get(), encoded.get());
         }
     };
@@ -191,9 +210,11 @@ Report run(const Options& opt) {
     if (!video_done) decode(nullptr);
     if (r.scale_ms.empty()) throw std::runtime_error("No video frames");
     if (mux.out) {
+        if (!progress(true)) throw std::runtime_error("Cancelled");
         mux.encode(nullptr, encoded.get());
         check(av_write_trailer(mux.out), "MP4 trailer");
         check(avio_closep(&mux.out->pb), "close output");
+        mux.keep = true;
     }
     r.wall_seconds = std::chrono::duration<double>(Clock::now() - start).count();
     return r;

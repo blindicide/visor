@@ -10,7 +10,8 @@ Launch `visor-gui` or choose Visor from the applications menu. Drop one or more 
 
 1. Choose **Visor** for adaptive upscaling or **FFmpeg** for standard scaling, including downscaling.
 2. Set the batch resolution, H.264 quality (lower CRF means higher quality), encoding speed and optional duration limit. Enable audio copying for one compatible track.
-3. Pick a destination or leave it blank to save beside each original. **Convert** runs eligible files in order. Existing names receive a numeric suffix. Cancel discards the in-progress file and keeps completed outputs. Select a completed or failed item for its result.
+3. Pick a destination or leave it blank to save beside each original. **Convert** runs eligible files in order. Existing names receive a numeric suffix. The footer tracks the active filename, per-file bar, processed/target time, ETA and separate batch counts even when analytics are collapsed; unsupported inputs are shown as skipped. Cancel discards the in-progress file and keeps completed outputs. Select a completed or failed item for its result.
+4. While converting, the analytics panel stays alongside the selected source metadata and identifies the active file. Summary shows average processing FPS, real-time speed, elapsed time and ETA. **Extended** adds rolling FPS/speed, processed frames and media time, active filter/backend, scaling time and the final report values after saving.
 
 ![Visor desktop converter](docs/converter.png)
 
