@@ -1,5 +1,7 @@
 # Working on Visor
 
+For the next desktop pass, start with [the GUI issue handoff](docs/gui-issues.md). Check the linked GitHub issues for current status.
+
 Read `README.md` for the product goals and benchmark plan. Check the current tree and `git status` before editing. When given an open-ended task, choose the first unfinished roadmap step and deliver a small, runnable change.
 
 ## Priorities
