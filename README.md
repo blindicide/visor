@@ -1,0 +1,94 @@
+# Visor
+
+Visor is a planned CPU-first video upscaler and optional frame interpolator for Windows and Linux. The first release will process files offline. The long-term goal is real-time playback on everyday laptops without a dedicated GPU.
+
+**First milestone: upscale 1280×720 movies to 1920×1080 at their original 23.976 or 24 fps.** Preserve film grain, avoid halos and keep fine detail stable in motion. Frame generation is off by default. A 60 fps output is desirable, not required.
+
+**Status:** Design stage. This document describes the proposed implementation and performance targets. There are no benchmark results yet.
+
+## Test machines
+
+| Role | CPU | Integrated graphics | Memory |
+| --- | --- | --- | --- |
+| Minimum target, regular testing | i5-8365U, 4 cores / 8 threads | UHD 620, 24 EUs | 16 GB DDR4 |
+| Occasional validation | i3-12100, 4 cores / 8 threads | UHD 730, 24 EUs | 16 GB DDR5 |
+| Primary target, regular testing | i5-12450H, 4 performance + 4 efficiency cores / 12 threads | Intel UHD Graphics, 48 EUs | 24 GB DDR4 |
+
+All three support AVX2. The two 12th-generation CPUs also support AVX-VNNI for potential INT8 inference. Record actual memory channel configuration, OS, drivers and power mode with each benchmark. Development should not depend on access to the i3.
+
+## Real-time goals
+
+“Target” means a development goal, “stretch” means worth testing after the baseline works, and “offline” means no real-time requirement. The i5-12450H is the primary acceptance machine. Aim for the same movie baseline on the i5-8365U where possible.
+
+| Input → output | i5-8365U | i5-12450H |
+| --- | --- | --- |
+| 480p24 or 720p24 → 1080p24 | Target | Target |
+| 720p30 → 1080p30 | Target | Target |
+| 1080p24 → 1440p24 or 4K24 | Stretch | Target |
+| 720p24 → 1080p48 | Stretch | Target |
+| 720p30 → 1080p60 | Offline | Target |
+| 1080p24 → 1080p48 | Offline | Target |
+| 1080p30 → 1080p60 | Offline | Stretch |
+| 1080p30 → 4K60 | Offline | Offline |
+
+At 24 fps, a new frame arrives every 41.67 ms. Aim for **under 30 ms average processing time per input frame** for the baseline, leaving room for playback and thermal variation. For 30 → 60 fps, the pipeline must produce two output frames every 33.33 ms on average. Measure sustained throughput separately from latency, especially when interpolation needs a future frame.
+
+## Proposed architecture
+
+Build a reusable C++20 library with CMake, FFmpeg for media I/O and a CLI as the first client. Later clients could include a Qt player, an mpv integration or a VapourSynth plugin.
+
+```text
+Decode → buffered YUV frames → scene and content analysis
+       → optional cleanup → optional motion estimation and interpolation
+       → spatial upscale → detail enhancement → encode or display
+```
+
+Preserve source timestamps and rational frame rates such as 24000/1001 and 30000/1001. Keep audio synchronized and preserve subtitle tracks where the output container permits. Plan for 10-bit video, color metadata, chroma siting and range. Detect letterboxing to skip work on black bars without changing the displayed geometry.
+
+### Spatial upscaling
+
+1. Establish scalar reference implementations and compare against bicubic and Lanczos.
+2. Specialize the **3:2 ratio** used by 720p → 1080p. Precompute the repeating filter phases and coefficients for predictable memory access and AVX2 vectorization. Retain a general scaler for arbitrary sizes; consider 2× and 3× kernels later.
+3. Use inexpensive filtering in flat regions and directional interpolation near edges. Process luma and chroma separately. Limit sharpening by local contrast and suppress ringing.
+4. Evaluate optional deblocking, debanding and grain-aware denoising on compressed footage. Check temporal stability before enabling any enhancement by default.
+
+### Motion and frame generation
+
+Start with hierarchical block matching on reduced-resolution luma, then refine vectors at source resolution. Skip static regions, vary block size with detail and use previous vectors as search predictions. Decoder motion vectors may help seed searches, but they describe compression decisions and need validation.
+
+Estimate motion in both directions. Use consistency checks to identify occlusions and low-confidence matches, then warp and combine adjacent frames. Fall back to the nearer source frame where motion is unreliable. Never interpolate across a scene cut.
+
+Initially interpolate before scaling to keep motion work at the lower resolution. Later, compare a combined warp-and-scale pass to reduce memory traffic. Motion estimates may also help stabilize fine detail without changing the frame rate.
+
+### CPU and integrated graphics
+
+- **CPU first:** Keep scalar references for correctness. Dispatch to AVX2 kernels at runtime, including sum-of-absolute-differences instructions for block matching. Test fixed-point arithmetic, cache-sized tiles, reusable buffers and persistent worker threads.
+- **Optional acceleration:** Evaluate Quick Sync for decode and encode, and Vulkan compute for scaling, sharpening and warping. Investigate VA-API on Linux and D3D11 on Windows for sharing video surfaces. Consider OpenCL if older drivers need it.
+- **Measure the whole pipeline:** CPU and iGPU share memory bandwidth and laptop power limits. Compare CPU-only, GPU-assisted and hybrid paths including transfers. On the i5-12450H, compare OS scheduling with explicit P/E-core assignments before choosing defaults.
+- **Optional neural enhancement:** Consider small INT8 models through OpenVINO or ONNX Runtime only if controlled comparisons show a worthwhile quality gain. Keep the baseline independent of neural inference.
+
+## Quality controls
+
+Proposed presets: **Performance** for limited hardware, **Balanced** for mixed content, **Cinema** for grain and natural detail, **Animation** for line art and flat colors, **Restoration** for compressed sources and **Ultra** for offline processing. Select frame interpolation separately. An eventual Auto mode could choose a backend and quality level from measured frame times.
+
+## Benchmark plan
+
+The first CLI should support a reproducible benchmark. Proposed syntax:
+
+```sh
+visor benchmark --input sample-720p24.mkv --scale 1.5
+```
+
+- **Speed:** Report hardware, backend, thread count, frame dimensions, throughput, real-time factor, mean and p95/p99 frame times, peak memory and dropped frames. Time each stage and the whole pipeline separately. Distinguish processing-only, file conversion and playback results.
+- **Sustained performance:** Warm up the hardware, then run long enough to expose throttling. Compare early and late throughput under the same power settings.
+- **Image quality:** Downsample known 1080p references to 720p, reconstruct them and compare with bicubic and Lanczos using PSNR, SSIM and side-by-side playback. For interpolation, withhold alternate frames from high-frame-rate footage and compare generated frames with the originals.
+- **Viewing tests:** Include live action, grainy film, animation, gaming footage and low-bitrate web video. Inspect pans, cuts, occlusions, dark gradients, fine text and hair for flicker, ghosting, warped edges, banding and lost texture.
+
+## Roadmap
+
+1. Build the Windows/Linux offline CLI, FFmpeg pipeline and benchmark harness.
+2. Implement the reference scaler and optimized AVX2 3:2 path. Measure the movie baseline on both regularly available laptops.
+3. Add adaptive enhancement, compression cleanup and temporal stability tests.
+4. Evaluate iGPU acceleration and hardware video I/O against the CPU baseline.
+5. Add motion estimation, scene-cut handling and optional frame generation. Test 24 → 48 before targeting 30 → 60.
+6. Integrate real-time playback, automatic tuning and a GUI. Evaluate neural enhancements against the same benchmarks.
