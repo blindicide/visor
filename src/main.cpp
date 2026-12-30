@@ -10,8 +10,19 @@
 #include <string_view>
 
 constexpr auto usage =
-    "visor benchmark INPUT [--seconds N] [--filter bicubic|lanczos|visor]\n"
-    "visor convert INPUT OUTPUT.mp4 [--seconds N] [--filter bicubic|lanczos|visor]\n";
+    "visor benchmark INPUT [options]\n"
+    "visor convert INPUT OUTPUT.mp4 [options]\n"
+    "  --size WIDTHxHEIGHT (default 1920x1080) --seconds N\n"
+    "  --filter auto|area|bicubic|lanczos|visor|visor-scalar\n";
+
+int number(std::string_view text) {
+    int n = 0;
+    auto end = text.data() + text.size();
+    auto [ptr, error] = std::from_chars(text.data(), end, n);
+    if (ptr != end || error != std::errc{} || n <= 0)
+        throw std::invalid_argument("Expected a positive whole number");
+    return n;
+}
 
 int main(int argc, char** argv) try {
     using namespace std::string_view_literals;
@@ -36,11 +47,13 @@ int main(int argc, char** argv) try {
         if (i + 1 == argc) throw std::invalid_argument(usage);
         std::string_view value(argv[i+1]);
         if (argv[i] == "--seconds"sv) {
-            auto end = value.data() + value.size();
-            auto [ptr, error] = std::from_chars(value.data(), end, opt.seconds);
-            if (ptr != end || error != std::errc{} || opt.seconds <= 0)
-                throw std::invalid_argument("Expected a positive whole number of seconds");
-        } else if (argv[i] == "--filter"sv && (value == "bicubic" || value == "lanczos" || value == "visor")) {
+            opt.seconds = number(value);
+        } else if (argv[i] == "--size"sv) {
+            auto sep = value.find('x');
+            if (sep == value.npos) throw std::invalid_argument("Expected WIDTHxHEIGHT");
+            opt.width = number(value.substr(0,sep));
+            opt.height = number(value.substr(sep+1));
+        } else if (argv[i] == "--filter"sv) {
             opt.filter = value;
         } else throw std::invalid_argument(usage);
     }
@@ -48,8 +61,8 @@ int main(int argc, char** argv) try {
     auto& t = report.scale_ms;
     std::sort(t.begin(), t.end());
     auto percentile = [&](double q) { return t.at(size_t(std::ceil(q*t.size()))-1); };
-    std::cout << argv[1] << " " << report.width << 'x' << report.height << " -> 1920x1080 "
-              << opt.filter << std::fixed << std::setprecision(3)
+    std::cout << argv[1] << " " << report.width << 'x' << report.height << " -> "
+              << opt.width << 'x' << opt.height << ' ' << report.filter << std::fixed << std::setprecision(3)
               << "\nframes=" << t.size() << " media_s=" << report.media_seconds
               << " wall_s=" << report.wall_seconds << " fps=" << t.size()/report.wall_seconds
               << " realtime=" << report.media_seconds/report.wall_seconds

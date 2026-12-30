@@ -2,6 +2,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#ifdef VISOR_AVX2
+extern "C" {
+#include <libavutil/cpu.h>
+}
+#endif
 
 namespace visor {
 std::vector<Adaptive::Tap> Adaptive::axis(int input, int output) {
@@ -21,9 +26,33 @@ std::vector<Adaptive::Tap> Adaptive::axis(int input, int output) {
     return taps;
 }
 
-Adaptive::Adaptive(int width, int height, int target_w, int target_h)
+Adaptive::Adaptive(int width, int height, int target_w, int target_h, bool allow_avx2)
     : w(width), h(height), out_w(target_w), out_h(target_h),
-      xs(axis(w,out_w)), ys(axis(h,out_h)), row(w), intermediate(size_t(h)*out_w) {}
+      xs(axis(w,out_w)), ys(axis(h,out_h)), row(w), intermediate(size_t(h)*out_w) {
+#ifdef VISOR_AVX2
+    accelerated = allow_avx2 && (av_get_cpu_flags() & AV_CPU_FLAG_AVX2);
+    if (!accelerated || w < 16) return;
+    for (int x = 0; x+8 <= out_w; x += 8) {
+        int start = std::min(xs[x].a, w-16);
+        if (xs[x+7].d >= start+16) break;
+        auto& block = blocks.emplace_back();
+        block.start = start;
+        for (int k = 0; k < 8; ++k) {
+            const auto& t = xs[x+k];
+            block.ad[2*k] = t.a-start;
+            block.ad[2*k+1] = t.d-start;
+            block.bc[2*k] = t.b-start;
+            block.bc[2*k+1] = t.c-start;
+            block.outer[2*k] = t.wa;
+            block.outer[2*k+1] = t.wd;
+            block.inner[2*k] = t.wb;
+            block.inner[2*k+1] = t.wc;
+        }
+    }
+#else
+    (void)allow_avx2;
+#endif
+}
 
 // Round to nearest (ties up), then forbid overshoot beyond the two inner taps.
 static int interpolate(const auto& t, int a, int b, int c, int d) {
@@ -38,7 +67,11 @@ void Adaptive::scale(const uint8_t* src, int stride, uint8_t* dst, int pitch) {
         auto down = y+1 < h ? p+stride : p;
         row.front() = p[0];
         row.back() = p[w-1];
-        for (int x = 1; x < w-1; ++x) {
+        int x = 1;
+#ifdef VISOR_AVX2
+        if (accelerated) x = enhance_avx2(p, up, down);
+#endif
+        for (; x < w-1; ++x) {
             int l=p[x-1], r=p[x+1], u=up[x], d=down[x], v=p[x];
             int low = std::min(std::min(l,r), std::min(u,d));
             int high = std::max(std::max(l,r), std::max(u,d));
@@ -49,7 +82,11 @@ void Adaptive::scale(const uint8_t* src, int stride, uint8_t* dst, int pitch) {
             row[x] = std::clamp(v+boost, std::min(v,low), std::max(v,high));
         }
         auto tmp = intermediate.data() + size_t(y)*out_w;
-        for (int x = 0; x < out_w; ++x) {
+        x = 0;
+#ifdef VISOR_AVX2
+        if (accelerated) x = horizontal_avx2(tmp);
+#endif
+        for (; x < out_w; ++x) {
             const auto& t = xs[x];
             tmp[x] = interpolate(t, row[t.a], row[t.b], row[t.c], row[t.d]);
         }
@@ -59,7 +96,11 @@ void Adaptive::scale(const uint8_t* src, int stride, uint8_t* dst, int pitch) {
         const auto& t = ys[y];
         auto a=line(t.a), b=line(t.b), c=line(t.c), d=line(t.d);
         auto out = dst + std::ptrdiff_t(y)*pitch;
-        for (int x = 0; x < out_w; ++x)
+        int x = 0;
+#ifdef VISOR_AVX2
+        if (accelerated) x = vertical_avx2(t,a,b,c,d,out);
+#endif
+        for (; x < out_w; ++x)
             out[x] = interpolate(t, a[x], b[x], c[x], d[x]);
     }
 }

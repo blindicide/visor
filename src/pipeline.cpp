@@ -13,7 +13,6 @@ extern "C" {
 namespace visor {
 namespace {
 using Clock = std::chrono::steady_clock;
-constexpr int width = 1920, height = 1080;
 void check(int rc, const char* operation) {
     if (rc >= 0) return;
     char msg[AV_ERROR_MAX_STRING_SIZE];
@@ -35,15 +34,16 @@ struct Mux {
             avformat_free_context(out);
         }
     }
-    void open(const std::string& path, AVStream* v, AVStream* a, AVRational fps, AVRational sar) {
+    void open(const Options& opt, AVStream* v, AVStream* a, AVRational fps, AVRational sar) {
+        const auto& path = opt.output;
         const auto* codec = avcodec_find_encoder_by_name("libx264");
         if (!codec) throw std::runtime_error("FFmpeg needs libx264 support");
         check(avformat_alloc_output_context2(&out, nullptr, "mp4", path.c_str()), "MP4");
         video = avformat_new_stream(out, nullptr);
         encoder = avcodec_alloc_context3(codec);
         if (!video || !encoder) throw std::bad_alloc();
-        encoder->width = width;
-        encoder->height = height;
+        encoder->width = opt.width;
+        encoder->height = opt.height;
         encoder->pix_fmt = AV_PIX_FMT_YUV420P;
         encoder->time_base = video->time_base = v->time_base;
         encoder->framerate = video->avg_frame_rate = fps;
@@ -88,6 +88,9 @@ struct Mux {
 }
 
 Report run(const Options& opt) {
+    const int width = opt.width, height = opt.height;
+    if (width < 2 || height < 2 || width%2 || height%2 || width > 8192 || height > 8192)
+        throw std::invalid_argument("Output dimensions must be even and between 2 and 8192");
     auto start = Clock::now();
     av_log_set_level(AV_LOG_WARNING);
     AVFormatContext* raw = nullptr;
@@ -107,10 +110,18 @@ Report run(const Options& opt) {
     auto fps = av_guess_frame_rate(raw, v, nullptr);
     if (fps.num <= 0 || dec->pix_fmt != AV_PIX_FMT_YUV420P)
         throw std::runtime_error("Expected 8-bit yuv420p with known frame rate");
-    Report r{dec->width, dec->height, 0, 0, {}};
+    Report r{dec->width, dec->height, 0, 0, {}, opt.filter};
+    const bool shrinking = width < r.width || height < r.height;
+    const bool growing = width > r.width || height > r.height;
+    if (r.filter == "auto") r.filter = shrinking && !growing ? "area" : "bicubic";
+    int flags = SWS_BICUBIC;
+    if (r.filter == "area") flags = SWS_AREA;
+    else if (r.filter == "lanczos") flags = SWS_LANCZOS;
+    else if (r.filter != "bicubic" && r.filter != "visor" && r.filter != "visor-scalar")
+        throw std::invalid_argument("Unknown filter: " + r.filter);
     auto sar = av_guess_sample_aspect_ratio(raw, v, nullptr);
     if (!sar.num) sar = {1,1};
-    sar = av_mul_q(sar, {r.width * height, r.height * width});
+    sar = av_mul_q(sar, av_mul_q({r.width, r.height}, {height, width}));
     av_reduce(&sar.num, &sar.den, sar.num, sar.den, 65535);
     auto src = own<av_frame_free>(av_frame_alloc());
     auto dst = own<av_frame_free>(av_frame_alloc());
@@ -121,18 +132,19 @@ Report run(const Options& opt) {
     check(av_frame_get_buffer(dst.get(), 32), "frame buffer");
     std::unique_ptr<SwsContext, decltype(&sws_freeContext)> scale(
         sws_getContext(r.width, r.height, dec->pix_fmt, width, height, AV_PIX_FMT_YUV420P,
-                       opt.filter == "lanczos" ? SWS_LANCZOS : SWS_BICUBIC, nullptr, nullptr, nullptr), sws_freeContext);
+                       flags, nullptr, nullptr, nullptr), sws_freeContext);
     if (!scale) throw std::runtime_error("Cannot initialize scaler");
     std::unique_ptr<Adaptive> adaptive;
-    if (opt.filter == "visor") {
-        if (r.width > width || r.height > height)
+    if (r.filter == "visor" || r.filter == "visor-scalar") {
+        if (shrinking)
             throw std::runtime_error("Visor filter supports upscaling only");
-        adaptive = std::make_unique<Adaptive>(r.width, r.height, width, height);
+        adaptive = std::make_unique<Adaptive>(r.width, r.height, width, height, r.filter == "visor");
+        r.filter = adaptive->uses_avx2() ? "visor-avx2" : "visor-scalar";
     }
     auto packet = own<av_packet_free>(av_packet_alloc());
     auto encoded = own<av_packet_free>(av_packet_alloc());
     Mux mux;
-    if (!opt.output.empty()) mux.open(opt.output, v, a, fps, sar);
+    if (!opt.output.empty()) mux.open(opt, v, a, fps, sar);
     const int64_t origin = v->start_time == AV_NOPTS_VALUE ? 0 : v->start_time;
     const int64_t limit = origin + av_rescale_q(opt.seconds, {1,1}, v->time_base);
     int64_t first = AV_NOPTS_VALUE;

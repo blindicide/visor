@@ -1,6 +1,6 @@
 # Visor
 
-Visor is a CPU-first offline video upscaler targeting Windows and Linux. The long-term goal is real-time playback and optional frame interpolation on everyday laptops without a dedicated GPU.
+Visor is a CPU-first offline video upscaler and downscaler targeting Windows and Linux. The long-term goal is real-time playback at the original frame rate on everyday laptops without a dedicated GPU.
 
 **First milestone: upscale 1280×720 movies to 1920×1080 at their original 23.976 or 24 fps.** Preserve film grain, avoid halos and keep fine detail stable in motion. Frame generation is off by default. A 60 fps output is desirable, not required.
 
@@ -15,14 +15,15 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release -j
 ctest --test-dir build -C Release --output-on-failure
 ./build/visor benchmark input.mp4 --seconds 60
-./build/visor convert input.mp4 preview.mp4 --seconds 60 --filter lanczos
+./build/visor convert input.mp4 preview.mp4 --seconds 60 --filter visor
+./build/visor convert input.mp4 smaller.mp4 --size 854x480
 ```
 
-Both commands accept `--filter bicubic` (default), `--filter lanczos` or `--filter visor`. Omit `--seconds` for the whole file. `benchmark` decodes and scales without writing output. `convert` also encodes H.264 (libx264 veryfast, CRF 18) and copies one selected audio stream into a new MP4. Choose a fresh output name. Preview cuts keep whole frames and audio packets.
+Both commands accept `--size WIDTHxHEIGHT` (default 1920x1080, even dimensions from 2 to 8192). The default `--filter auto` selects FFmpeg area averaging for downscaling and bicubic otherwise. You can also specify `area`, `bicubic`, `lanczos`, `visor` or `visor-scalar`. Omit `--seconds` for the whole file. `benchmark` decodes and scales without writing output. `convert` also encodes H.264 (libx264 veryfast, CRF 18) and copies one selected audio stream into a new MP4. Choose a fresh output name. Preview cuts keep whole frames and audio packets.
 
-`visor` is a scalar reference upscaler for inputs up to 1920×1080. It boosts moderate luma detail within the neighboring brightness range, then uses a separable four-tap cubic kernel constrained to the inner samples to reduce ringing. It can emphasize compression artifacts or flatten fine peaks. Compare it in motion against Lanczos. For now FFmpeg supplies bicubic chroma; timings include the full bicubic pass whose luma is replaced.
+`visor` is for upscaling only. It automatically uses AVX2 when available; `visor-scalar` forces the reference implementation. The CLI reports the selected backend. To omit AVX2 at build time configure with `-DVISOR_AVX2=OFF`. Visor boosts moderate luma detail within the neighboring brightness range, then uses a separable four-tap cubic kernel constrained to the inner samples to reduce ringing. It can emphasize compression artifacts or flatten fine peaks. Compare it in motion against Lanczos. For now FFmpeg supplies bicubic chroma; timings include the full bicubic pass whose luma is replaced.
 
-Use progressive 8-bit yuv420p files with timestamps, fixed geometry and MP4-compatible audio. Output is always 1920×1080 with sample aspect ratio adjusted for the source display shape. Extra tracks, subtitles, rotation and chapters are not carried over.
+Use progressive 8-bit yuv420p files with timestamps, fixed geometry and MP4-compatible audio. Visor adjusts sample aspect ratio to preserve the source display shape. Extra tracks, subtitles, rotation and chapters are not carried over.
 
 `fps` measures total throughput, including file I/O. `realtime` is video duration divided by wall time (above 1 means faster than playback). `scale_*` times only the CPU scaling call. These metrics measure processing speed, not playback smoothness or image quality.
 

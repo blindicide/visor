@@ -35,4 +35,14 @@ with tempfile.TemporaryDirectory() as tmp:
     log = subprocess.check_output([visor, 'benchmark', source, '--seconds', '1',
                                    '--filter', 'lanczos'], text=True)
     assert 'frames=24 ' in log and 'scale_p95_ms=' in log
+    small = Path(tmp) / 'small.mp4'
+    log = subprocess.check_output([visor, 'convert', output, small, '--size', '640x360'], text=True)
+    assert '1920x1080 -> 640x360 area' in log
+    down, sound = probe(small)
+    assert (down['width'], down['height'], down['nb_read_frames']) == (640, 360, '48')
+    assert down['display_aspect_ratio'] == '16:9'
+    assert down['avg_frame_rate'] == result['avg_frame_rate']
+    assert abs(float(down['duration']) - float(sound['duration'])) < 0.023
+    for bad in ['0x0', '641x360', '720', '1280x720px']:
+        assert subprocess.run([visor, 'benchmark', source, '--size', bad]).returncode != 0
     assert subprocess.run([visor, 'convert', source, output]).returncode != 0
