@@ -10,8 +10,8 @@
 #include <string_view>
 
 constexpr auto usage =
-    "visor benchmark INPUT [--seconds N] [--filter bicubic|lanczos]\n"
-    "visor convert INPUT OUTPUT.mp4 [--seconds N] [--filter bicubic|lanczos]\n";
+    "visor benchmark INPUT [--seconds N] [--filter bicubic|lanczos|visor]\n"
+    "visor convert INPUT OUTPUT.mp4 [--seconds N] [--filter bicubic|lanczos|visor]\n";
 
 int main(int argc, char** argv) try {
     using namespace std::string_view_literals;
@@ -40,8 +40,8 @@ int main(int argc, char** argv) try {
             auto [ptr, error] = std::from_chars(value.data(), end, opt.seconds);
             if (ptr != end || error != std::errc{} || opt.seconds <= 0)
                 throw std::invalid_argument("Expected a positive whole number of seconds");
-        } else if (argv[i] == "--filter"sv && (value == "bicubic" || value == "lanczos")) {
-            opt.lanczos = value == "lanczos";
+        } else if (argv[i] == "--filter"sv && (value == "bicubic" || value == "lanczos" || value == "visor")) {
+            opt.filter = value;
         } else throw std::invalid_argument(usage);
     }
     auto report = visor::run(opt);
@@ -49,7 +49,7 @@ int main(int argc, char** argv) try {
     std::sort(t.begin(), t.end());
     auto percentile = [&](double q) { return t.at(size_t(std::ceil(q*t.size()))-1); };
     std::cout << argv[1] << " " << report.width << 'x' << report.height << " -> 1920x1080 "
-              << (opt.lanczos ? "lanczos" : "bicubic") << std::fixed << std::setprecision(3)
+              << opt.filter << std::fixed << std::setprecision(3)
               << "\nframes=" << t.size() << " media_s=" << report.media_seconds
               << " wall_s=" << report.wall_seconds << " fps=" << t.size()/report.wall_seconds
               << " realtime=" << report.media_seconds/report.wall_seconds

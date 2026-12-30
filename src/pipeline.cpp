@@ -1,4 +1,5 @@
 #include "pipeline.hpp"
+#include "adaptive.hpp"
 #include <chrono>
 #include <memory>
 #include <stdexcept>
@@ -120,8 +121,14 @@ Report run(const Options& opt) {
     check(av_frame_get_buffer(dst.get(), 32), "frame buffer");
     std::unique_ptr<SwsContext, decltype(&sws_freeContext)> scale(
         sws_getContext(r.width, r.height, dec->pix_fmt, width, height, AV_PIX_FMT_YUV420P,
-                       opt.lanczos ? SWS_LANCZOS : SWS_BICUBIC, nullptr, nullptr, nullptr), sws_freeContext);
+                       opt.filter == "lanczos" ? SWS_LANCZOS : SWS_BICUBIC, nullptr, nullptr, nullptr), sws_freeContext);
     if (!scale) throw std::runtime_error("Cannot initialize scaler");
+    std::unique_ptr<Adaptive> adaptive;
+    if (opt.filter == "visor") {
+        if (r.width > width || r.height > height)
+            throw std::runtime_error("Visor filter supports upscaling only");
+        adaptive = std::make_unique<Adaptive>(r.width, r.height, width, height);
+    }
     auto packet = own<av_packet_free>(av_packet_alloc());
     auto encoded = own<av_packet_free>(av_packet_alloc());
     Mux mux;
@@ -145,6 +152,8 @@ Report run(const Options& opt) {
             check(av_frame_make_writable(dst.get()), "writable frame");
             auto before = Clock::now();
             int rows = sws_scale(scale.get(), src->data, src->linesize, 0, r.height, dst->data, dst->linesize);
+            // Keep swscale chroma handling; replace only the luma plane.
+            if (adaptive) adaptive->scale(src->data[0], src->linesize[0], dst->data[0], dst->linesize[0]);
             auto elapsed = Clock::now() - before;
             if (rows != height) throw std::runtime_error("Incomplete scaled frame");
             r.scale_ms.push_back(std::chrono::duration<double, std::milli>(elapsed).count());

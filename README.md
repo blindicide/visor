@@ -4,7 +4,7 @@ Visor is a CPU-first offline video upscaler targeting Windows and Linux. The lon
 
 **First milestone: upscale 1280×720 movies to 1920×1080 at their original 23.976 or 24 fps.** Preserve film grain, avoid halos and keep fine detail stable in motion. Frame generation is off by default. A 60 fps output is desirable, not required.
 
-**Status:** Working CLI baseline with FFmpeg bicubic and Lanczos. Tested on Linux; Windows is unverified. Custom filters, frame generation, GPU acceleration and playback are planned.
+**Status:** Working CPU CLI with an experimental Visor filter and FFmpeg baselines. Tested on Linux; Windows is unverified. Frame generation, GPU acceleration and playback are planned.
 
 ## Build and run
 
@@ -18,7 +18,9 @@ ctest --test-dir build -C Release --output-on-failure
 ./build/visor convert input.mp4 preview.mp4 --seconds 60 --filter lanczos
 ```
 
-Both commands accept `--filter bicubic` (default) or `--filter lanczos`. Omit `--seconds` for the whole file. `benchmark` decodes and scales without writing output. `convert` also encodes H.264 (libx264 veryfast, CRF 18) and copies one selected audio stream into a new MP4. Choose a fresh output name. Preview cuts keep whole frames and audio packets.
+Both commands accept `--filter bicubic` (default), `--filter lanczos` or `--filter visor`. Omit `--seconds` for the whole file. `benchmark` decodes and scales without writing output. `convert` also encodes H.264 (libx264 veryfast, CRF 18) and copies one selected audio stream into a new MP4. Choose a fresh output name. Preview cuts keep whole frames and audio packets.
+
+`visor` is a scalar reference upscaler for inputs up to 1920×1080. It boosts moderate luma detail within the neighboring brightness range, then uses a separable four-tap cubic kernel constrained to the inner samples to reduce ringing. It can emphasize compression artifacts or flatten fine peaks. Compare it in motion against Lanczos. For now FFmpeg supplies bicubic chroma; timings include the full bicubic pass whose luma is replaced.
 
 Use progressive 8-bit yuv420p files with timestamps, fixed geometry and MP4-compatible audio. Output is always 1920×1080 with sample aspect ratio adjusted for the source display shape. Extra tracks, subtitles, rotation and chapters are not carried over.
 

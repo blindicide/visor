@@ -6,7 +6,7 @@ namespace visor {
 struct Options {
     std::string input, output;
     int seconds = 0;
-    bool lanczos = false;
+    std::string filter = "bicubic";
 };
 struct Report {
     int width, height;

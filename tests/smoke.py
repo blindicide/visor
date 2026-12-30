@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     'testsrc2=size=1280x720:rate=24000/1001', '-f', 'lavfi', '-i',
                     'anullsrc=r=48000', '-t', '2.002', '-c:v', 'libx264', '-preset',
                     'ultrafast', '-colorspace', 'bt709', '-c:a', 'aac', source], check=True)
-    subprocess.run([visor, 'convert', source, output], check=True)
+    subprocess.run([visor, 'convert', source, output, '--filter', 'visor'], check=True)
     original, audio = probe(source)
     result, copied = probe(output)
     assert (result['width'], result['height']) == (1920, 1080)
