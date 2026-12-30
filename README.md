@@ -1,10 +1,28 @@
 # Visor
 
-Visor is a planned CPU-first video upscaler and optional frame interpolator for Windows and Linux. The first release will process files offline. The long-term goal is real-time playback on everyday laptops without a dedicated GPU.
+Visor is a CPU-first offline video upscaler targeting Windows and Linux. The long-term goal is real-time playback and optional frame interpolation on everyday laptops without a dedicated GPU.
 
 **First milestone: upscale 1280×720 movies to 1920×1080 at their original 23.976 or 24 fps.** Preserve film grain, avoid halos and keep fine detail stable in motion. Frame generation is off by default. A 60 fps output is desirable, not required.
 
-**Status:** Design stage. This document describes the proposed implementation and performance targets. There are no benchmark results yet.
+**Status:** Working CLI baseline with FFmpeg bicubic and Lanczos. Tested on Linux; Windows is unverified. Custom filters, frame generation, GPU acceleration and playback are planned.
+
+## Build and run
+
+Use a C++20 compiler, CMake 3.20+ and FFmpeg 8 development libraries with libx264 enabled. Tests require Python 3, ffmpeg and ffprobe. On Ubuntu with FFmpeg 8 install `build-essential cmake python3 ffmpeg libavformat-dev libavcodec-dev libavutil-dev libswscale-dev`.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release -j
+ctest --test-dir build -C Release --output-on-failure
+./build/visor benchmark input.mp4 --seconds 60
+./build/visor convert input.mp4 preview.mp4 --seconds 60 --filter lanczos
+```
+
+Both commands accept `--filter bicubic` (default) or `--filter lanczos`. Omit `--seconds` for the whole file. `benchmark` decodes and scales without writing output. `convert` also encodes H.264 (libx264 veryfast, CRF 18) and copies one selected audio stream into a new MP4. Choose a fresh output name. Preview cuts keep whole frames and audio packets.
+
+Use progressive 8-bit yuv420p files with timestamps, fixed geometry and MP4-compatible audio. Output is always 1920×1080 with sample aspect ratio adjusted for the source display shape. Extra tracks, subtitles, rotation and chapters are not carried over.
+
+`fps` measures total throughput, including file I/O. `realtime` is video duration divided by wall time (above 1 means faster than playback). `scale_*` times only the CPU scaling call. These metrics measure processing speed, not playback smoothness or image quality.
 
 ## Test machines
 
@@ -73,10 +91,10 @@ Proposed presets: **Performance** for limited hardware, **Balanced** for mixed c
 
 ## Benchmark plan
 
-The first CLI should support a reproducible benchmark. Proposed syntax:
+For the movie baseline, run:
 
 ```sh
-visor benchmark --input sample-720p24.mkv --scale 1.5
+visor benchmark sample-720p24.mkv --seconds 60
 ```
 
 - **Speed:** Report hardware, backend, thread count, frame dimensions, throughput, real-time factor, mean and p95/p99 frame times, peak memory and dropped frames. Time each stage and the whole pipeline separately. Distinguish processing-only, file conversion and playback results.
